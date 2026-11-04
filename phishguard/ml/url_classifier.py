@@ -13,7 +13,9 @@ from typing import Dict, Any, List
 from pathlib import Path
 
 
-MODEL_PATH = Path(__file__).parent / "model" / "url_model.pkl"
+# A model you trained with `phishguard --train` (only load models you built yourself:
+# the file is a pickle). Without one, a transparent rule-based score is used.
+MODEL_PATH = Path(os.environ.get("PHISHGUARD_HOME", Path.home() / ".phishguard")) / "url_model.pkl"
 
 
 class URLFeatureExtractor:

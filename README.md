@@ -1,214 +1,183 @@
-# 🛡️ PhishGuard AI
-
 <div align="center">
 
-```
-██████╗ ██╗  ██╗██╗███████╗██╗  ██╗ ██████╗ ██╗   ██╗ █████╗ ██████╗ ██████╗      █████╗ ██╗
-██╔══██╗██║  ██║██║██╔════╝██║  ██║██╔════╝ ██║   ██║██╔══██╗██╔══██╗██╔══██╗    ██╔══██╗██║
-██████╔╝███████║██║███████╗███████║██║  ███╗██║   ██║███████║██████╔╝██║  ██║    ███████║██║
-██╔═══╝ ██╔══██║██║╚════██║██╔══██║██║   ██║██║   ██║██╔══██║██╔══██╗██║  ██║    ██╔══██║██║
-██║     ██║  ██║██║███████║██║  ██║╚██████╔╝╚██████╔╝██║  ██║██║  ██║██████╔╝    ██║  ██║██║
-╚═╝     ╚═╝  ╚═╝╚═╝╚══════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═════╝     ╚═╝  ╚═╝╚═╝
-```
+# 🛡️ PhishGuard AI
 
-**Advanced AI/ML Phishing Detection & Threat Intelligence CLI Tool**
+**Phishing detection for emails, URLs and domains, from the command line.**
 
+[![CI](https://github.com/Omar-tamerr/phishguard/actions/workflows/ci.yml/badge.svg)](https://github.com/Omar-tamerr/phishguard/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.9+-blue?style=flat-square&logo=python)
-![Platform](https://img.shields.io/badge/Platform-Kali%20Linux-557C94?style=flat-square&logo=kalilinux)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
-![Status](https://img.shields.io/badge/Status-Active-brightgreen?style=flat-square)
-![Made By](https://img.shields.io/badge/Made%20by-Omar%20Tamer-red?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-32%20passing-brightgreen?style=flat-square)
 
 </div>
 
----
+Give PhishGuard a suspicious `.eml`, URL, domain or attachment, and it tells you **why** it's suspicious: failed SPF/DKIM/DMARC, a spoofed sender, a link that shows one domain but goes to another, a look-alike domain (`paypa1`, Cyrillic `а`), a brand hidden in a subdomain, a two-day-old registration, a blocklist hit, or an `invoice.pdf.html` attachment. Each check gives its reasons, and they combine into one risk score and a verdict with next steps.
 
-## 🎯 What is PhishGuard AI?
-
-**PhishGuard AI** is a powerful command-line phishing detection and threat intelligence tool built for cybersecurity professionals, red teams, blue teams, and SOC analysts. It combines **machine learning**, **statistical AI-text detection**, and **live threat intelligence APIs** to analyze emails, URLs, domains, and file attachments for phishing indicators.
+Built for SOC analysts and blue teams triaging reported emails, and for red teams checking whether their phishing simulations would be caught.
 
 ---
 
-## ✨ Features
+## What it checks
 
-| Feature | Description |
-|---------|-------------|
-| 📧 **Email Analysis** | Parse `.eml` files — headers, SPF/DKIM/DMARC, spoofing detection, urgency language |
-| 🔗 **URL Analysis** | Typosquatting, subdomain abuse, redirect chains, homograph attacks |
-| 🤖 **AI Text Detection** | Detect LLM-generated phishing emails using perplexity & burstiness analysis |
-| 🧠 **ML URL Classifier** | Random Forest model trained on phishing datasets (96%+ accuracy) |
-| 🌐 **Domain Intelligence** | WHOIS age, DNS records, blacklist checks, SSL analysis, lookalike detection |
-| 🔍 **VirusTotal** | Scan URLs, domains, IPs, and files across 70+ AV engines |
-| 🚨 **AbuseIPDB** | Check IPs for abuse reports, phishing history, TOR exit nodes |
-| 📸 **Screenshots** | Capture and analyze website screenshots for brand impersonation |
-| 📄 **JSON Export** | Export full reports for SIEM integration (Splunk, ELK, etc.) |
+| Area | Checks |
+|---|---|
+| 📧 **Email** (`.eml`) | SPF / DKIM / DMARC as recorded by the receiving server (`Authentication-Results`), DMARC policy · display name showing another address or brand · sender domain imitating a brand · Reply-To and Return-Path on other domains · links whose text shows one domain but go to another · risky attachments (scripts, executables, HTML, disk images, macro documents) and double extensions · pressure language |
+| 🔗 **URL** | Look-alike domains: substituted characters (`paypa1`, `rnicrosoft`), IDN homographs (punycode), misspellings, brand plus extra words (`paypal-secure-login`) · brand in the subdomain (`paypal.com.secure-login.example`) · raw IP host · `@` in the address · URL shorteners (optionally unshortened) · risky TLDs · phishing keywords |
+| 🌐 **Domain** | Domain age and registrar via RDAP (no API key) · Spamhaus DBL and SURBL blocklists over DNS · TLS certificate (trusted, issuer, days left, self-signed) · MX and DMARC records (with `dnspython`) · look-alike score |
+| 🧪 **Threat intel** | VirusTotal (URLs, domains, IPs, files by hash or upload) · AbuseIPDB (IP abuse score, reports, Tor exit), with your own free API keys |
+| 🤖 **AI-written text** | Statistical signals (perplexity, burstiness, formality, contraction ratio, typical LLM phrases). A **weak** signal: it only nudges the score |
+| 🧠 **ML URL classifier** | Random Forest on 31 URL features, **trained on your own labeled data**, with held-out accuracy, precision, recall and F1 printed. Without a model, a transparent rule-based score is used |
+| 📸 **Screenshot** (optional) | Opens the page in headless Chromium, saves a screenshot, and flags a page that names a brand and asks for a password on a domain that isn't the brand's |
+
+**Offline mode** (`--offline`) runs every check that needs only the message or URL, with no DNS, no lookups and no API calls. That's useful on an isolated analysis machine.
 
 ---
 
-## 🚀 Installation
+## Example
 
-### Prerequisites
-- Kali Linux (or any Debian-based system)
-- Python 3.9+
-- pip
+```
+$ phishguard --email suspicious.eml --offline
 
-### Install
+────────────────────────────────────── 📧 EMAIL ANALYSIS ───────────────────────────────────────
+   From                     "service@paypal.com" <alerts@paypa1-secure.example>
+   Reply-To                 help@account-recovery.test
+   Subject                  Action required: your account will be suspended
+   SPF                      ❌ FAIL
+   DKIM                     ❌ MISSING
+   DMARC                    ❌ FAIL (policy: reject)
+   Reply-To Mismatch        ⚠️  DETECTED — Reply-To domain differs from sender
+  🚨 SPOOFING: display name shows paypal.com but the mail comes from paypa1-secure.example
+  🚨 SPOOFING: sender domain paypa1-secure.example imitates paypal (brand name plus extra words)
+  📎 DANGEROUS ATTACHMENT: invoice.pdf.html (.html) — double extension
+  🔗 LINK MISMATCH: shows www.paypal.com → goes to paypa1-secure.example
+
+╭───────────────────────────────────── [ FINAL VERDICT ] ──────────────────────────────────────╮
+│    🔴  RISK SCORE: 100 / 100                                                                 │
+│    VERDICT: LIKELY PHISHING (HIGH CONFIDENCE)                                                │
+│                                                                                              │
+│    STRONGEST SIGNALS:                                                                        │
+│      • email: SPF fail; DKIM missing; DMARC fail                                             │
+│      • URL paypa1-secure.example: imitates paypal (brand name plus extra words); no HTTPS    │
+│      • domain paypa1-secure.example: looks like paypal                                       │
+```
+
+*Real output on [`tests/fixtures/phish.eml`](tests/fixtures/phish.eml), a synthetic sample using reserved `.example` domains. The legitimate sample [`benign.eml`](tests/fixtures/benign.eml) scores 12/100, "likely legitimate".*
+
+---
+
+## Install
 
 ```bash
-# Clone the repo
 git clone https://github.com/Omar-tamerr/phishguard
 cd phishguard
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Install browser for screenshots
-playwright install chromium
-
-# Install as global CLI tool
-pip install -e .
-
-# Train ML model (optional but recommended)
-phishguard --train
+pip install -e .            # rich + requests only
 ```
+
+Optional extras:
+
+```bash
+pip install -e ".[ml]"          # scikit-learn, for --train
+pip install -e ".[dns]"         # dnspython, for MX and DMARC records
+pip install -e ".[screenshot]"  # playwright, for --screenshot (then: playwright install chromium)
+pip install -e ".[all]"
+```
+
+Python 3.9+ on Linux, macOS or Windows. `python -m phishguard` works too.
 
 ---
 
-## 📖 Usage
+## Usage
 
-### 🔑 Configure API Keys (one time)
 ```bash
-phishguard --config --vt-key YOUR_VIRUSTOTAL_KEY --abuse-key YOUR_ABUSEIPDB_KEY
+# Email: all the checks above, plus every link and the sender's domain
+phishguard --email suspicious.eml --report report.json
+
+# URL / domain / attachment
+phishguard --url "http://paypa1-secure.example/login"
+phishguard --domain paypa1-secure.example
+phishguard --file attachment.pdf --vt-key YOUR_VT_KEY
+
+# No network at all (isolated analysis)
+phishguard --email suspicious.eml --offline
+
+# Unshorten short links (HEAD requests to the shortener)
+phishguard --url https://bit.ly/xxxx --follow-redirects
+
+# Save API keys once (~/.phishguard/config.json)
+phishguard --config --vt-key YOUR_VT_KEY --abuse-key YOUR_ABUSEIPDB_KEY
 ```
 
-Get free API keys:
-- VirusTotal: https://www.virustotal.com/gui/join-us
-- AbuseIPDB: https://www.abuseipdb.com/register
+Free keys: [VirusTotal](https://www.virustotal.com/gui/join-us) · [AbuseIPDB](https://www.abuseipdb.com/register).
+
+`--report` writes everything as JSON, including `risk_score`, `verdict` and the `signals` behind them, so it can go into a SIEM or a ticket.
+
+### Train the URL classifier on your data
+
+```bash
+phishguard --train --dataset urls.csv     # columns: url,label  (1 = phishing, 0 = legitimate)
+```
+
+Use phishing URLs from a feed (PhishTank, OpenPhish, URLhaus) and legitimate ones from a top-sites list (Tranco). 20% of the rows are held out, and the accuracy, precision, recall and F1 measured on them are printed. PhishGuard doesn't ship a pre-trained model or quote an accuracy it can't show you. The model is saved to `~/.phishguard/url_model.pkl` and used automatically from then on.
 
 ---
 
-### 📧 Analyze a Suspicious Email
-```bash
-phishguard --email suspicious.eml --screenshot --report report.json
-```
+## How the score works
 
-### 🔗 Scan a URL
-```bash
-phishguard --url "http://paypa1-verify.com/login"
-```
+Each check returns a 0–100 score with its reasons. They're combined as independent evidence, `1 − Π(1 − s/100)`, so one strong signal (a spoofed sender with failed DMARC) is enough to score high, and weak ones (the AI-text style) only add a little. Averaging would let quiet checks dilute a decisive one.
 
-### 📁 Scan a File/Attachment
-```bash
-phishguard --file attachment.pdf
-```
-
-### 🌐 Domain Intelligence
-```bash
-phishguard --domain "paypa1-verify.com"
-```
-
-### 🧠 Train ML Model
-```bash
-# Add your dataset to data/phishing_urls.csv (columns: url, label)
-phishguard --train
-```
+| Score | Verdict |
+|---|---|
+| 75–100 | Likely phishing (high confidence) |
+| 50–74 | Highly suspicious |
+| 25–49 | Suspicious, review needed |
+| 0–24 | Likely legitimate |
 
 ---
 
-## 📊 Sample Output
+## Limits (read before trusting a verdict)
 
-```
-╔══════════════════════════════════════════════════════╗
-║        🛡️  PhishGuard AI v1.0 — Scan Report          ║
-╚══════════════════════════════════════════════════════╝
-
-📧 EMAIL ANALYSIS
-  SPF      ❌ FAIL
-  DKIM     ❌ MISSING  
-  DMARC    ❌ MISSING
-  Spoofing 🔴 Reply-To domain mismatch detected
-
-🤖 AI TEXT DETECTION
-  AI Score    87% — LIKELY AI GENERATED
-  Burstiness  0.12 (very uniform = AI-like)
-  Phrases     "please verify immediately", "your account will be"
-
-🔗 URL ANALYSIS
-  ML Verdict  🔴 MALICIOUS (96.2% confidence)
-  Typosquatting  Mimics 'paypal' (94% similar)
-
-🌐 DOMAIN INTELLIGENCE
-  Age         3 days old 🔴
-  Blacklists  LISTED on PhishTank, URLhaus
-
-🔴 RISK SCORE: 97/100 — PHISHING CONFIRMED
-```
+- **SPF/DKIM/DMARC come from the receiving server's headers.** PhishGuard doesn't re-verify signatures; that needs the sender's DNS at delivery time. Forwarded mail, or mail without an `Authentication-Results` header, shows as `unknown`.
+- **Blocklists:** Spamhaus and SURBL often refuse queries from public DNS resolvers. A refusal is shown as "not checked", never as clean.
+- **TLS inspection:** behind a corporate TLS-inspecting proxy, the certificate issuer shows as the proxy.
+- **Look-alike detection** covers about 35 commonly impersonated brands (`phishguard/core/brands.py`). Add your own organization's domains there.
+- **`--screenshot` and `--follow-redirects` contact the attacker's infrastructure.** Use them only from an isolated machine.
+- The AI-text detector is a heuristic, not proof.
 
 ---
 
-## 🏗️ Architecture
+## Project layout
 
 ```
 phishguard/
-├── phishguard.py           # Main CLI entry point
+├── cli.py                     # command line
 ├── core/
-│   ├── email_analyzer.py   # Email headers + auth checks
-│   ├── url_analyzer.py     # URL pattern analysis
-│   ├── domain_reputation.py # WHOIS + DNS + blacklists
-│   ├── virustotal.py       # VirusTotal API integration
-│   ├── abuseipdb.py        # AbuseIPDB API integration
-│   ├── ai_text_detector.py # LLM-text statistical detection
-│   └── screenshot_analyzer.py # Visual analysis
+│   ├── email_analyzer.py      # headers, auth results, spoofing, links, attachments
+│   ├── url_analyzer.py        # URL structure and look-alike checks
+│   ├── domain_reputation.py   # RDAP age, DNS, blocklists, TLS
+│   ├── brands.py              # brand impersonation (homoglyphs, IDN, misspellings)
+│   ├── virustotal.py          # VirusTotal API
+│   ├── abuseipdb.py           # AbuseIPDB API
+│   ├── ai_text_detector.py    # AI-written text signals
+│   └── screenshot_analyzer.py # optional headless screenshot + brand check
 ├── ml/
-│   ├── url_classifier.py   # Random Forest classifier
-│   └── train.py            # Model training pipeline
-└── utils/
-    └── report.py           # Rich CLI + JSON reporting
+│   ├── url_classifier.py      # features + model / rule-based fallback
+│   └── train.py               # training with held-out metrics
+└── utils/report.py            # terminal report, score, JSON export
+tests/                         # 32 tests and sample .eml files, all offline
+```
+
+```bash
+pip install -e ".[dev]" && pytest -q
 ```
 
 ---
 
-## 🤖 AI/ML Details
+## Legal
 
-### URL Classifier
-- **Algorithm**: Random Forest (200 estimators)
-- **Features**: 31 URL-derived features (length, entropy, keywords, TLD, etc.)
-- **Training Data**: PhishTank + Alexa Top 1M (or custom CSV)
-- **Accuracy**: ~96% F1 on balanced test set
+For **authorized security work, research and education**. Analyze only messages and infrastructure you're allowed to, and don't open suspicious links outside an isolated environment. The author accepts no liability for misuse.
 
-### AI Text Detector
-Detects LLM-generated phishing emails using:
-- **Perplexity**: Measures predictability (AI = lower perplexity)
-- **Burstiness**: Sentence length variation (AI = more uniform)
-- **Phrase patterns**: GPT-style connectors and formal language
-- **Contraction ratio**: AI rarely uses contractions
-- **Formality score**: AI over-uses formal language
+## Author
 
----
+**Omar Tamer** · [GitHub](https://github.com/Omar-tamerr) · [LinkedIn](https://www.linkedin.com/in/omar-tamer-ot/) · [Website](https://omar-tamerr.github.io/)
 
-## 🛠️ For Red Teams
-
-PhishGuard AI helps red teams:
-- **Assess email security posture** of target organizations
-- **Test if your phishing simulations** would be flagged by detection tools
-- **Build threat intelligence reports** for clients
-- **Train employees** by showing them scored phishing examples
-
----
-
-## 📜 Legal Disclaimer
-
-> This tool is intended for **authorized security testing, research, and educational purposes only**. Always obtain written permission before testing any systems or email infrastructure you do not own. The author assumes no liability for misuse.
-
----
-
-## 👨‍💻 Author
-
-**Omar Tamer**  
-Cybersecurity Researcher | Red Team | Penetration Tester
-
----
-
-## 📄 License
-
-MIT License — see [LICENSE](LICENSE) for details.
+MIT License — see [LICENSE](LICENSE).

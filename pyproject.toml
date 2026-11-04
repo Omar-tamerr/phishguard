@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phishguard-ai"
+version = "1.1.0"
+description = "Phishing detection for emails, URLs and domains: SPF/DKIM/DMARC, spoofing, look-alike domains, threat intel and an optional ML URL classifier"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Omar Tamer" }]
+keywords = ["phishing", "email-security", "threat-intelligence", "blue-team", "soc", "dfir", "virustotal"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Security",
+    "Topic :: Communications :: Email",
+]
+dependencies = ["rich>=13", "requests>=2.28"]
+
+[project.optional-dependencies]
+ml = ["scikit-learn>=1.2"]
+dns = ["dnspython>=2.3"]
+screenshot = ["playwright>=1.40"]
+all = ["scikit-learn>=1.2", "dnspython>=2.3", "playwright>=1.40"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+phishguard = "phishguard.cli:main"
+
+[project.urls]
+Repository = "https://github.com/Omar-tamerr/phishguard"
+
+[tool.setuptools.packages.find]
+include = ["phishguard*"]

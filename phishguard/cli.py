@@ -19,6 +19,8 @@ from rich.columns import Columns
 from rich.align import Align
 import time
 
+from phishguard import __version__
+
 console = Console()
 
 BANNER = """
@@ -41,7 +43,7 @@ BANNER = """
 def print_banner():
     console.print(BANNER)
     console.print(Panel.fit(
-        "[bold white]🛡️  Advanced AI/ML Phishing Detection & Threat Intelligence Platform[/bold white]\n"
+        f"[bold white]🛡️  Phishing Detection & Threat Intelligence  ·  v{__version__}[/bold white]\n"
         "[dim]Powered by VirusTotal • AbuseIPDB • ML Classifier • AI Text Detection[/dim]\n"
         "[bold yellow]                    Made with ❤️  by Omar Tamer[/bold yellow]",
         border_style="red",
@@ -61,6 +63,9 @@ def print_scan_header(target: str, scan_type: str):
     console.print()
 
 def animated_scan(label: str, steps: list):
+    # Cosmetic only: skipped when output isn't a terminal (CI, pipes) or PHISHGUARD_FAST=1.
+    if not console.is_terminal or os.environ.get("PHISHGUARD_FAST") == "1":
+        return
     with Progress(
         SpinnerColumn(spinner_name="dots", style="bold red"),
         TextColumn("[bold cyan]{task.description}"),
@@ -76,15 +81,15 @@ def animated_scan(label: str, steps: list):
     console.print()
 
 def run_full_scan(args, config):
-    from core.email_analyzer import EmailAnalyzer
-    from core.url_analyzer import URLAnalyzer
-    from core.domain_reputation import DomainReputation
-    from core.virustotal import VirusTotalScanner
-    from core.abuseipdb import AbuseIPDBScanner
-    from core.ai_text_detector import AITextDetector
-    from core.screenshot_analyzer import ScreenshotAnalyzer
-    from ml.url_classifier import URLClassifier
-    from utils.report import ReportGenerator
+    from phishguard.core.email_analyzer import EmailAnalyzer
+    from phishguard.core.url_analyzer import URLAnalyzer
+    from phishguard.core.domain_reputation import DomainReputation
+    from phishguard.core.virustotal import VirusTotalScanner
+    from phishguard.core.abuseipdb import AbuseIPDBScanner
+    from phishguard.core.ai_text_detector import AITextDetector
+    from phishguard.core.screenshot_analyzer import ScreenshotAnalyzer
+    from phishguard.ml.url_classifier import URLClassifier
+    from phishguard.utils.report import ReportGenerator
 
     results = {
         "scan_date": datetime.now().isoformat(),
@@ -100,8 +105,12 @@ def run_full_scan(args, config):
         "verdict": ""
     }
 
-    vt_key = args.vt_key or config.get("vt_key")
-    abuse_key = args.abuse_key or config.get("abuse_key")
+    offline = bool(args.offline)
+    # Offline means no network at all: threat-intel APIs are skipped too.
+    vt_key = None if offline else (args.vt_key or config.get("vt_key"))
+    abuse_key = None if offline else (args.abuse_key or config.get("abuse_key"))
+    follow = bool(args.follow_redirects) and not offline
+    results["offline"] = offline
 
     # ── EMAIL SCAN ──────────────────────────────────────────────────────────
     if args.email:
@@ -128,7 +137,7 @@ def run_full_scan(args, config):
                 "Pattern analysis", "ML classification",
                 "Domain reputation", "Blacklist check"
             ])
-            url_result = URLAnalyzer(url).analyze()
+            url_result = URLAnalyzer(url, follow_redirects=follow).analyze()
             url_result["ml"] = url_classifier.classify(url)
 
             if vt_key:
@@ -144,7 +153,7 @@ def run_full_scan(args, config):
             animated_scan(f"Domain Reputation: {domain}", [
                 "WHOIS lookup", "DNS records", "Blacklist check", "Lookalike scoring"
             ])
-            results["domain"] = DomainReputation(domain).analyze()
+            results["domain"] = DomainReputation(domain, offline=offline).analyze()
 
             # AbuseIPDB on resolved IPs
             if abuse_key:
@@ -153,12 +162,12 @@ def run_full_scan(args, config):
                     animated_scan(f"AbuseIPDB: {ip}", ["Querying AbuseIPDB", "Parsing reports"])
                     results["abuseipdb"] = AbuseIPDBScanner(abuse_key).check_ip(ip)
 
-        # Screenshot
-        if args.screenshot:
+        # Screenshot (opt-in: it opens the links)
+        if args.screenshot and not offline:
+            results["screenshots"] = []
             for url in email_results.get("urls", [])[:2]:
                 animated_scan(f"Screenshot: {url[:50]}", ["Launching browser", "Capturing page", "Analyzing visual"])
-                shot = ScreenshotAnalyzer()
-                results["screenshot"] = shot.capture(url)
+                results["screenshots"].append(ScreenshotAnalyzer().capture(url))
 
     # ── URL ONLY SCAN ───────────────────────────────────────────────────────
     elif args.url:
@@ -169,13 +178,16 @@ def run_full_scan(args, config):
         ])
 
         url_classifier = URLClassifier()
-        url_result = URLAnalyzer(args.url).analyze()
+        url_result = URLAnalyzer(args.url, follow_redirects=follow).analyze()
         url_result["ml"] = url_classifier.classify(args.url)
         results["urls"] = [url_result]
 
         domain = url_result.get("domain", "")
         if domain:
-            results["domain"] = DomainReputation(domain).analyze()
+            results["domain"] = DomainReputation(domain, offline=offline).analyze()
+
+        if args.screenshot and not offline:
+            results["screenshots"] = [ScreenshotAnalyzer().capture(args.url)]
 
         if vt_key:
             vt = VirusTotalScanner(vt_key)
@@ -194,7 +206,7 @@ def run_full_scan(args, config):
             vt = VirusTotalScanner(vt_key)
             results["virustotal"] = vt.scan_file(args.file)
         else:
-            console.print("[yellow]⚠️  No VirusTotal API key — skipping file scan[/yellow]")
+            console.print("[yellow]⚠️  No VirusTotal API key (or --offline) — skipping file scan[/yellow]")
 
     # ── DOMAIN ONLY ─────────────────────────────────────────────────────────
     elif args.domain:
@@ -204,7 +216,7 @@ def run_full_scan(args, config):
             "Lookalike detection", "IP reputation"
         ])
 
-        results["domain"] = DomainReputation(args.domain).analyze()
+        results["domain"] = DomainReputation(args.domain, offline=offline).analyze()
         ip = results["domain"].get("ip")
 
         if vt_key:
@@ -276,7 +288,13 @@ Examples:
     opts.add_argument("--screenshot", action="store_true", help="Capture website screenshots")
     opts.add_argument("--report", metavar="FILE", help="Export JSON report to file")
     opts.add_argument("--config", action="store_true", help="Save API keys to config")
-    opts.add_argument("--train", action="store_true", help="Retrain ML URL classifier")
+    opts.add_argument("--train", action="store_true", help="Train the ML URL classifier on your labeled CSV")
+    opts.add_argument("--dataset", metavar="CSV", help="Training data for --train (columns: url,label)")
+    opts.add_argument("--offline", action="store_true",
+                      help="No network at all: skip DNS, RDAP, TLS, blocklists and threat-intel APIs")
+    opts.add_argument("--follow-redirects", action="store_true",
+                      help="Unshorten short links with HEAD requests (contacts the shortener)")
+    opts.add_argument("--version", action="version", version=f"PhishGuard AI {__version__}")
 
     args = parser.parse_args()
 
@@ -287,9 +305,13 @@ Examples:
         return
 
     if args.train:
-        from ml.train import train_model
+        from phishguard.ml.train import train_model
         console.print("[bold yellow]🤖 Training ML URL Classifier...[/bold yellow]")
-        train_model()
+        try:
+            train_model(args.dataset, console=console)
+        except (FileNotFoundError, ImportError, ValueError) as e:
+            console.print(f"[bold red]❌ {e}[/bold red]")
+            sys.exit(1)
         return
 
     if not any([args.email, args.url, args.file, args.domain]):

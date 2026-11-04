@@ -39,52 +39,62 @@ def verdict_icon(score: int) -> str:
 class ReportGenerator:
     def __init__(self, results: Dict[str, Any]):
         self.results = results
+        self.signals = self._collect_signals()
         self.overall_score = self._calculate_overall_score()
+        self.results["risk_score"] = self.overall_score
+        self.results["verdict"] = self.verdict(self.overall_score)
+        self.results["signals"] = [{"score": sc, "signal": why} for sc, why in self.signals]
 
-    def _calculate_overall_score(self) -> int:
-        scores = []
+    @staticmethod
+    def verdict(score: int) -> str:
+        if score >= 75:
+            return "LIKELY PHISHING (HIGH CONFIDENCE)"
+        if score >= 50:
+            return "HIGHLY SUSPICIOUS"
+        if score >= 25:
+            return "SUSPICIOUS — FURTHER REVIEW NEEDED"
+        return "LIKELY LEGITIMATE"
 
+    def _collect_signals(self):
+        """(score 0-100, reason) for every check that found something."""
+        out = []
         email = self.results.get("email", {})
         if email:
-            risk = email.get("risk_indicators", {}).get("score", 0)
-            scores.append(risk)
-
-            # SPF/DKIM/DMARC failures
-            spf = email.get("spf", {}).get("result", "")
-            dkim = email.get("dkim", {}).get("result", "")
-            dmarc = email.get("dmarc", {}).get("result", "")
-            auth_failures = sum([
-                spf in ["fail", "softfail"],
-                dkim in ["missing", "malformed"],
-                dmarc in ["missing", "fail"]
-            ])
-            scores.append(auth_failures * 15)
-
+            risk = email.get("risk_indicators", {})
+            if risk.get("score"):
+                out.append((risk["score"], "email: " + "; ".join(risk.get("reasons", [])[:3])))
         for url_data in self.results.get("urls", []):
+            if url_data.get("risk_score"):
+                out.append((url_data["risk_score"], f"URL {url_data.get('domain', '')}: "
+                            + "; ".join(url_data.get("reasons", [])[:2])))
             ml = url_data.get("ml", {})
             if ml.get("verdict") == "MALICIOUS":
-                scores.append(ml.get("malicious_probability", 70))
-
+                out.append((int(ml.get("malicious_probability", 70)),
+                            f"URL classifier ({ml.get('method', '')}): malicious"))
         domain = self.results.get("domain", {})
-        if domain:
-            scores.append(domain.get("risk_score", 0))
-
+        if domain.get("risk_score"):
+            out.append((domain["risk_score"], f"domain {domain.get('domain', '')}: "
+                        + "; ".join(domain.get("reasons", [])[:2])))
         vt = self.results.get("virustotal", {})
-        if vt and not vt.get("error"):
-            malicious = vt.get("malicious", 0)
-            total = vt.get("total", 1)
-            if total > 0:
-                scores.append(min(int((malicious / total) * 100 * 1.5), 100))
-
+        if vt and not vt.get("error") and vt.get("total"):
+            pct = min(int(vt.get("malicious", 0) / vt["total"] * 150), 100)
+            if pct:
+                out.append((pct, f"VirusTotal: {vt.get('malicious', 0)}/{vt['total']} engines"))
         abuse = self.results.get("abuseipdb", {})
-        if abuse and not abuse.get("error"):
-            scores.append(abuse.get("abuse_confidence_score", 0))
-
+        if abuse and not abuse.get("error") and abuse.get("abuse_confidence_score"):
+            out.append((abuse["abuse_confidence_score"], "AbuseIPDB confidence"))
         ai = self.results.get("ai_detection", {})
-        if ai:
-            scores.append(int(ai.get("ai_score", 0) * 0.4))  # AI detection contributes 40%
+        if ai and ai.get("ai_score"):
+            out.append((int(ai["ai_score"] * 0.4), "text style looks machine-generated (weak signal)"))
+        return sorted(out, key=lambda t: -t[0])
 
-        return min(int(sum(scores) / max(len(scores), 1)), 100) if scores else 0
+    def _calculate_overall_score(self) -> int:
+        """Independent evidence: 1 - Π(1 - s/100). One strong signal is enough
+        to score high, and weak ones add a little instead of averaging it away."""
+        clean = 1.0
+        for sc, _ in self.signals:
+            clean *= 1 - max(0, min(sc, 100)) / 100.0
+        return int(round((1 - clean) * 100))
 
     def print_rich_report(self):
         self._print_email_section()
@@ -119,8 +129,8 @@ class ReportGenerator:
         t.add_row("Date", headers.get("date", "N/A"))
 
         spf_icon = "❌" if spf.get("result") in ["fail", "softfail"] else "✅" if spf.get("result") == "pass" else "⚠️"
-        dkim_icon = "❌" if dkim.get("result") in ["missing", "malformed"] else "✅"
-        dmarc_icon = "❌" if dmarc.get("result") in ["missing", "fail"] else "✅"
+        dkim_icon = "❌" if dkim.get("result") in ["missing", "malformed", "fail"] else "✅" if dkim.get("result") == "pass" else "⚠️"
+        dmarc_icon = "❌" if dmarc.get("result") in ["missing", "fail"] else "✅" if dmarc.get("result") == "pass" else "⚠️"
 
         t.add_row("SPF", f"{spf_icon} {spf.get('result', 'unknown').upper()}")
         t.add_row("DKIM", f"{dkim_icon} {dkim.get('result', 'unknown').upper()}")
@@ -146,7 +156,16 @@ class ReportGenerator:
         dangerous = [a for a in attachments if a.get("dangerous")]
         if dangerous:
             for att in dangerous:
-                console.print(f"  [bold red]📎 DANGEROUS ATTACHMENT: {att['filename']} ({att['extension']})[/bold red]")
+                extra = " — double extension" if att.get("double_extension") else ""
+                console.print(f"  [bold red]📎 DANGEROUS ATTACHMENT: {att['filename']} ({att['extension']}){extra}[/bold red]")
+
+        # Links whose visible text shows one domain but go to another
+        for m in email.get("link_mismatches", [])[:5]:
+            console.print(f"  [bold red]🔗 LINK MISMATCH: shows {m['shown']} → goes to {m['actual']}[/bold red]")
+
+        reasons = email.get("risk_indicators", {}).get("reasons", [])
+        if reasons:
+            console.print(f"\n  [dim]Why: {'; '.join(reasons)}[/dim]")
 
         console.print()
 
@@ -262,22 +281,28 @@ class ReportGenerator:
         age_color = "red" if age and age < 30 else "yellow" if age and age < 90 else "green"
 
         t.add_row("Domain", domain.get("domain", ""))
-        t.add_row("IP Address", domain.get("ip", "N/A"))
+        t.add_row("IP Address", domain.get("ip") or ("[dim]not checked (offline)[/dim]" if domain.get("offline")
+                                                     else "[yellow]does not resolve[/yellow]"))
         t.add_row("Registrar", whois.get("registrar", "Unknown"))
         t.add_row("Age", f"[{age_color}]{age_str}[/{age_color}]")
         t.add_row("Country", whois.get("country", "Unknown"))
 
         bl = domain.get("blacklists", {})
-        bl_color = "red" if bl.get("listed") else "green"
-        bl_str = f"LISTED ({', '.join(bl.get('lists', []))})" if bl.get("listed") else "CLEAN"
-        t.add_row("Blacklists", f"[{bl_color}]{bl_str}[/{bl_color}]")
+        if bl.get("listed"):
+            t.add_row("Blocklists", f"[red]LISTED ({', '.join(bl.get('lists', []))})[/red]")
+        elif bl.get("checked"):
+            t.add_row("Blocklists", f"[green]not listed[/green] [dim]({', '.join(bl['checked'])})[/dim]")
+        else:
+            t.add_row("Blocklists", f"[dim]not checked{' — ' + bl['note'] if bl.get('note') else ''}[/dim]")
 
         la = domain.get("lookalike", {})
         if la.get("detected"):
             t.add_row("Lookalike", f"[red]⚠️  {la['similarity_score']}% similar to {la['target_brand']}[/red]")
 
         ssl = domain.get("ssl", {})
-        if ssl.get("valid"):
+        if not ssl:
+            pass                                   # not checked (offline)
+        elif ssl.get("valid"):
             ssl_str = f"✅ Valid — issued by {ssl.get('issued_by', 'Unknown')} ({ssl.get('days_remaining', 0)} days left)"
             if ssl.get("self_signed"):
                 ssl_str = f"⚠️  Self-signed certificate"
@@ -365,38 +390,38 @@ class ReportGenerator:
         color = risk_color(score)
         icon = verdict_icon(score)
 
+        verdict = self.verdict(score)
         if score >= 75:
-            verdict = "PHISHING CONFIRMED"
             actions = [
-                "Block domain at firewall/DNS immediately",
-                "Report to PhishTank & Google Safe Browsing",
-                "Alert all employees — active campaign",
-                "Forward to IR team for full investigation",
-                "Reset credentials of any affected users"
+                "Block the domain at the firewall / DNS",
+                "Report it to PhishTank and Google Safe Browsing",
+                "Search mailboxes for the same campaign and warn users",
+                "Forward to the IR team for investigation",
+                "Reset credentials of anyone who clicked"
             ]
         elif score >= 50:
-            verdict = "HIGHLY SUSPICIOUS"
             actions = [
                 "Do NOT click any links in this email",
-                "Quarantine email from mailbox",
-                "Report domain to abuse registrar",
-                "Monitor network for connection attempts"
+                "Quarantine the email",
+                "Report the domain to the registrar's abuse contact",
+                "Monitor the network for connections to it"
             ]
         elif score >= 25:
-            verdict = "SUSPICIOUS — FURTHER REVIEW NEEDED"
             actions = [
                 "Treat with caution",
-                "Verify sender through alternative channel",
-                "Do not provide credentials"
+                "Verify the sender through another channel",
+                "Do not enter credentials"
             ]
         else:
-            verdict = "LIKELY LEGITIMATE"
             actions = ["No immediate action required"]
+        top = [why for _, why in self.signals[:3]]
 
         console.print()
         console.print(Panel(
             f"[{color}]{icon}  RISK SCORE: {score} / 100[/{color}]\n"
-            f"[bold white]VERDICT: {verdict}[/bold white]\n\n"
+            f"[bold white]VERDICT: {verdict}[/bold white]\n\n" +
+            ("[bold yellow]STRONGEST SIGNALS:[/bold yellow]\n" +
+             "\n".join(f"  [dim]•[/dim] {w}" for w in top) + "\n\n" if top else "") +
             "[bold yellow]RECOMMENDED ACTIONS:[/bold yellow]\n" +
             "\n".join(f"  [dim]├─[/dim] {a}" for a in actions),
             title="[bold red][ FINAL VERDICT ][/bold red]",
